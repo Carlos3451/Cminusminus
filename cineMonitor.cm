@@ -1,0 +1,228 @@
+
+const int PISO_MIN = 3;
+const int PISO_MAX = 7;
+const int NPERSONAS = 10;
+const int NVIAJES = 10;
+
+int gOrigen;
+int gDestino;
+
+monitor Ascensor {
+    int piso;
+    int reloj;
+    int ocupado;
+    int origen;
+    int destino;
+    int hayLlamada;
+    int hayDestino;
+    int llegoOrigen;
+    int llegoDestino;
+    int terminados;
+
+    condition libre;
+    condition llamada;
+    condition enOrigen;
+    condition pideDestino;
+    condition enDestino;
+
+    void Mover(int hacia) {
+        while (piso != hacia) {
+            if (piso < hacia)
+                piso = piso + 1;
+            else
+                piso = piso - 1;
+
+            reloj = reloj + 1;
+
+            cout << "t=" << reloj
+                 << "s elevador en piso "
+                 << piso << endl;
+        }
+    }
+
+    // OPERACIONES DE LAS PERSONAS
+
+    void Llamar(int id, int de) {
+        while (ocupado == 1)
+            waitc(libre);
+
+        ocupado = 1;
+        origen = de;
+        llegoOrigen = 0;
+        hayLlamada = 1;
+
+        cout << "t=" << reloj << "s persona "
+             << id << " llama desde piso "
+             << de << endl;
+
+        signalc(llamada);
+
+        while (llegoOrigen == 0)
+            waitc(enOrigen);
+    }
+
+    void Viajar(int id, int a) {
+        destino = a;
+        llegoDestino = 0;
+        hayDestino = 1;
+
+        cout << "t=" << reloj << "s persona "
+             << id << " aborda y pide piso "
+             << a << endl;
+
+        signalc(pideDestino);
+
+        while (llegoDestino == 0)
+            waitc(enDestino);
+
+        cout << "t=" << reloj << "s persona "
+             << id << " baja en piso "
+             << a << endl;
+
+        ocupado = 0;
+        signalc(libre);
+    }
+
+    void Terminar() {
+        terminados = terminados + 1;
+
+        if (terminados == NPERSONAS)
+            signalc(llamada);
+    }
+
+    // OPERACIONES DEL ELEVADOR
+
+    void EsperarLlamada() {
+        int fin;
+
+        fin = 0;
+
+        while (fin == 0) {
+            if (hayLlamada == 1)
+                fin = 1;
+            else if (terminados == NPERSONAS)
+                fin = 1;
+            else
+                waitc(llamada);
+        }
+
+        if (hayLlamada == 1) {
+            hayLlamada = 0;
+            gOrigen = origen;
+        } else {
+            gOrigen = 0;
+        }
+    }
+
+    void LlegarOrigen(int o) {
+        Mover(o);
+        llegoOrigen = 1;
+        signalc(enOrigen);
+    }
+
+    void EsperarDestino() {
+        while (hayDestino == 0)
+            waitc(pideDestino);
+
+        hayDestino = 0;
+        gDestino = destino;
+    }
+
+    void LlegarDestino(int d) {
+        Mover(d);
+        llegoDestino = 1;
+        signalc(enDestino);
+    }
+
+    init {
+        piso = 3;
+        reloj = 0;
+        ocupado = 0;
+        origen = 0;
+        destino = 0;
+        hayLlamada = 0;
+        hayDestino = 0;
+        llegoOrigen = 0;
+        llegoDestino = 0;
+        terminados = 0;
+    }
+}
+
+// RUTINA DE VIAJE
+
+void IrDeHasta(int id, int DePiso, int aPiso) {
+    Llamar(id, DePiso);
+    Viajar(id, aPiso);
+}
+
+// PROCESO ELEVADOR
+
+void elevador() {
+    int o;
+    int d;
+
+    EsperarLlamada();
+    o = gOrigen;
+
+    while (o != 0) {
+        LlegarOrigen(o);
+
+        EsperarDestino();
+        d = gDestino;
+
+        LlegarDestino(d);
+
+        EsperarLlamada();
+        o = gOrigen;
+    }
+
+    cout << "Elevador: no hay mas pasajeros, fin."
+         << endl;
+}
+
+// PROCESO PERSONA
+
+void persona(int id) {
+    int i;
+    int de;
+    int a;
+
+    for (i = 1; i <= NVIAJES; i++) {
+        de = PISO_MIN +
+             random(PISO_MAX - PISO_MIN + 1);
+
+        a = PISO_MIN +
+            random(PISO_MAX - PISO_MIN + 1);
+
+        while (a == de) {
+            a = PISO_MIN +
+                random(PISO_MAX - PISO_MIN + 1);
+        }
+
+        IrDeHasta(id, de, a);
+    }
+
+    Terminar();
+}
+
+// PROGRAMA PRINCIPAL
+
+void main() {
+    cobegin {
+        elevador();
+
+        persona(1);
+        persona(2);
+        persona(3);
+        persona(4);
+        persona(5);
+        persona(6);
+        persona(7);
+        persona(8);
+        persona(9);
+        persona(10);
+    }
+
+    cout << "Fin: todas las personas completaron "
+         << "sus viajes." << endl;
+}

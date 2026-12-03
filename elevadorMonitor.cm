@@ -1,0 +1,388 @@
+
+const int RED = 1;
+const int BLACK = 2;
+const int BLUE = 3;
+const int YELLOW = 4;
+const int GREEN = 5;
+const int MAGENTA = 6;
+const int WHITE = 7;
+
+const int CIRCLE = 1;
+const int LINE = 2;
+const int RECTANGLE = 3;
+const int TRIANGLE = 4;
+
+const int PISO_MIN = 3;
+const int PISO_MAX = 7;
+const int NPERSONAS = 10;
+const int NVIAJES = 10;
+
+const int EDIFICIO = 40;
+const int CABINA = 50;
+const int CUERPO = 100;
+
+int px[11];
+int py[11];
+int pisoPersona[11];
+
+int gOrigen;
+int gDestino;
+
+void escenario() {
+    int i;
+    int y;
+
+    create(EDIFICIO, RECTANGLE, BLACK,
+           100, 50, 200, 420);
+
+    create(41, RECTANGLE, WHITE,
+           110, 60, 180, 400);
+
+    for (i = 3; i <= 7; i++) {
+        y = 400 - (i - 3) * 80;
+
+        create(60 + i, RECTANGLE, BLUE,
+               120, y, 160, 6);
+    }
+
+    // Cabina inicialmente en el piso 3
+    create(CABINA, RECTANGLE, RED,
+           180, 330, 40, 70);
+}
+
+void crearPersonas()
+{
+    int i;
+    for (i = 1; i <= NPERSONAS; i++) {
+        px[i] = 20 + (i - 1) * 30;
+
+        pisoPersona[i] = PISO_MIN;
+        py[i] = 358;
+
+        create(CUERPO + i, CIRCLE, i, px[i], py[i], 12, 0);
+    }
+}
+
+
+monitor Ascensor {
+
+    int piso;
+    int reloj;
+    int ocupado;
+    int origen;
+    int destino;
+
+    int hayLlamada;
+    int hayDestino;
+
+    int llegoOrigen;
+    int llegoDestino;
+    int terminados;
+
+    int idActual;
+    int pasajeroDentro;
+
+    condition libre;
+    condition llamada;
+    condition enOrigen;
+    condition pideDestino;
+    condition enDestino;
+
+    // --------------------------------------
+    // MOVIMIENTO GRAFICO DE UN PISO
+    // --------------------------------------
+
+    void MoverGrafico(int hacia) {
+        int k;
+        int dy;
+
+        if (hacia > piso)
+            dy = -8;
+        else
+            dy = 8;
+
+        // 10 movimientos de 8 unidades
+        for (k = 1; k <= 10; k++) {
+            moveby(CABINA, 0, dy);
+
+            if (pasajeroDentro == 1) {
+                moveby(CUERPO + idActual, 0, dy);
+            }
+        }
+
+        piso = hacia;
+        reloj = reloj + 1;
+
+        py[idActual] = py[idActual];
+
+        cout << "t=" << reloj
+             << "s elevador en piso "
+             << piso << endl;
+    }
+
+    // --------------------------------------
+    // MOVIMIENTO ENTRE PISOS
+    // --------------------------------------
+
+    void Mover(int hacia) {
+        while (piso != hacia) {
+            if (piso < hacia)
+                MoverGrafico(piso + 1);
+            else
+                MoverGrafico(piso - 1);
+        }
+    }
+
+    // --------------------------------------
+    // PERSONA LLAMA AL ASCENSOR
+    // --------------------------------------
+
+    void Llamar(int id, int de) {
+        while (ocupado == 1)
+            waitc(libre);
+
+        ocupado = 1;
+        idActual = id;
+        pasajeroDentro = 0;
+
+        origen = de;
+        llegoOrigen = 0;
+        hayLlamada = 1;
+
+        cout << "t=" << reloj
+             << "s persona " << id
+             << " llama desde piso "
+             << de << endl;
+
+        signalc(llamada);
+
+        while (llegoOrigen == 0)
+            waitc(enOrigen);
+    }
+
+    // --------------------------------------
+    // PERSONA ABORDA Y PIDE DESTINO
+    // --------------------------------------
+
+    void Viajar(int id, int a) {
+        destino = a;
+        llegoDestino = 0;
+        hayDestino = 1;
+
+        cout << "t=" << reloj
+             << "s persona " << id
+             << " aborda y pide piso "
+             << a << endl;
+
+        signalc(pideDestino);
+
+        while (llegoDestino == 0)
+            waitc(enDestino);
+
+        // Sale de la cabina al llegar
+        moveby(CUERPO + id, -55, 0);
+
+        pasajeroDentro = 0;
+        pisoPersona[id] = a;
+
+        cout << "t=" << reloj
+             << "s persona " << id
+             << " baja en piso "
+             << a << endl;
+
+        ocupado = 0;
+        signalc(libre);
+    }
+
+    // --------------------------------------
+    // CONTAR PERSONAS TERMINADAS
+    // --------------------------------------
+
+    void Terminar() {
+        terminados = terminados + 1;
+
+        if (terminados == NPERSONAS)
+            signalc(llamada);
+    }
+
+    // --------------------------------------
+    // ESPERAR UNA LLAMADA
+    // --------------------------------------
+
+    void EsperarLlamada() {
+        int fin;
+
+        fin = 0;
+
+        while (fin == 0) {
+            if (hayLlamada == 1)
+                fin = 1;
+            else if (terminados == NPERSONAS)
+                fin = 1;
+            else
+                waitc(llamada);
+        }
+
+        if (hayLlamada == 1) {
+            hayLlamada = 0;
+            gOrigen = origen;
+        } else {
+            gOrigen = 0;
+        }
+    }
+
+    // --------------------------------------
+    // LLEGAR AL PISO DE ORIGEN
+    // --------------------------------------
+
+    void LlegarOrigen(int o) {
+        Mover(o);
+
+        // El circulo entra en la cabina
+        moveby(CUERPO + idActual, 55, 0);
+
+        pasajeroDentro = 1;
+
+        llegoOrigen = 1;
+        signalc(enOrigen);
+    }
+
+    // --------------------------------------
+    // ESPERAR EL DESTINO
+    // --------------------------------------
+
+    void EsperarDestino() {
+        while (hayDestino == 0)
+            waitc(pideDestino);
+
+        hayDestino = 0;
+        gDestino = destino;
+    }
+
+    // --------------------------------------
+    // LLEGAR AL DESTINO
+    // --------------------------------------
+
+    void LlegarDestino(int d) {
+        Mover(d);
+
+        llegoDestino = 1;
+        signalc(enDestino);
+    }
+
+    // --------------------------------------
+    // INICIALIZAR MONITOR
+    // --------------------------------------
+
+    init {
+        piso = 3;
+        reloj = 0;
+        ocupado = 0;
+
+        origen = 0;
+        destino = 0;
+
+        hayLlamada = 0;
+        hayDestino = 0;
+
+        llegoOrigen = 0;
+        llegoDestino = 0;
+
+        terminados = 0;
+
+        idActual = 0;
+        pasajeroDentro = 0;
+    }
+}
+
+// ==========================================
+// RUTINA IrDeHasta
+// ==========================================
+
+void IrDeHasta(int id, int DePiso, int aPiso) {
+    Llamar(id, DePiso);
+    Viajar(id, aPiso);
+}
+
+// ==========================================
+// PROCESO DEL ELEVADOR
+// ==========================================
+
+void elevador() {
+    int o;
+    int d;
+
+    EsperarLlamada();
+    o = gOrigen;
+
+    while (o != 0) {
+        LlegarOrigen(o);
+
+        EsperarDestino();
+        d = gDestino;
+
+        LlegarDestino(d);
+
+        EsperarLlamada();
+        o = gOrigen;
+    }
+
+    cout << "Elevador: no hay mas pasajeros, fin."
+         << endl;
+}
+
+// ==========================================
+// PROCESO DE CADA PERSONA
+// ==========================================
+
+void persona(int id) {
+    int i;
+    int de;
+    int a;
+
+    for (i = 1; i <= NVIAJES; i++) {
+
+        // Comienza desde el piso donde bajo
+        de = pisoPersona[id];
+
+        a = PISO_MIN +
+            random(PISO_MAX - PISO_MIN + 1);
+
+        while (a == de) {
+            a = PISO_MIN +
+                random(PISO_MAX - PISO_MIN + 1);
+        }
+
+        IrDeHasta(id, de, a);
+    }
+
+    cout << "Persona " << id
+         << " completo sus 10 viajes." << endl;
+
+    Terminar();
+}
+
+// ==========================================
+// PROGRAMA PRINCIPAL
+// ==========================================
+
+void main() {
+    escenario();
+    crearPersonas();   // <--- Sin bucle, sin argumento
+
+    cobegin {
+        elevador();
+        persona(1);
+        persona(2);
+        persona(3);
+        persona(4);
+        persona(5);
+        persona(6);
+        persona(7);
+        persona(8);
+        persona(9);
+        persona(10);
+    }
+
+    cout << "Fin: todas las personas completaron sus viajes." << endl;
+}

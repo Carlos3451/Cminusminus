@@ -1,0 +1,269 @@
+semaphore ClienteEntrada = 1;      
+semaphore EntradaLista = 0;        
+
+semaphore PalomitasListas = 0;     
+
+semaphore TurnoPalomitas = 1;      
+
+semaphore Mutex = 1;               
+
+semaphore SolicitudE = 0;          
+semaphore SolicitudP = 0;          
+
+int NE = 0;                        
+int NP = 0;                        
+
+int numeroTicket = 0;
+int ticketCliente[20];
+
+int ticketSolicitado;
+
+int registrados = 0;               
+int terminados = 0;                
+int fin = 0;                       
+int hayEntradas = 0;               
+int hayPalomitas = 0;              
+int avisoE = 0;                    
+int avisoP = 0;
+int GRACIA = 30;                  
+
+void espera(int n)
+{
+    int k = 0;
+    while (k < n)
+        k++;
+}
+
+void esperarDispensadores()
+{
+    int k = 0;
+    while (((hayEntradas == 0) || (hayPalomitas == 0)) && (k < GRACIA))
+        k++;
+}
+
+void esperarClientes()
+{
+    int k = 0;
+    while ((registrados == 0) && (k < GRACIA))
+        k++;
+}
+
+void aviso(int cual)
+{
+    wait(Mutex);
+    if ((cual == 1) && (avisoE == 0))
+    {
+        avisoE = 1;
+        cout << "*** ALERTA: el dispensador de ENTRADAS no esta funcionando ***" << endl;
+    }
+    if ((cual == 2) && (avisoP == 0))
+    {
+        avisoP = 1;
+        cout << "*** ALERTA: el dispensador de PALOMITAS no esta funcionando ***" << endl;
+    }
+    signal(Mutex);
+}
+
+void pedirEntrada()
+{
+    signal(SolicitudE); 
+}
+
+void pedirPalomitas()
+{
+    signal(SolicitudP); 
+}
+
+void terminar()
+{
+    int ultimo;
+    ultimo = 0;
+
+    espera(GRACIA);
+
+    wait(Mutex);
+    terminados++;
+    if (terminados == registrados)
+    {
+        fin = 1;
+        ultimo = 1;
+    }
+    signal(Mutex);
+
+    if (ultimo == 1)
+    {
+        cout << "Boleteria cerrada: ya no hay mas clientes" << endl;
+        signal(SolicitudE); /*signal(SolicitudE); signal(SolicitudE);*/
+        signal(SolicitudP); /*signal(SolicitudP); signal(SolicitudP);*/
+    }
+}
+
+void cliente(int ID)
+{
+    if ((ID < 1) || (ID > 20))
+        cout << "Cliente " << ID << ": numero invalido (1 a 20)" << endl;
+    else
+    {
+        wait(Mutex);
+        registrados++;
+        signal(Mutex);
+
+        esperarDispensadores();
+
+        if (hayEntradas == 0)
+        {
+            aviso(1);
+            if (hayPalomitas == 0) aviso(2);
+            cout << "Cliente " << ID << " se retira: no puede comprar entrada" << endl;
+        }
+        else
+        {
+            wait(ClienteEntrada);
+            cout << "Cliente " << ID << " llega a boleteria y solicita entrada" << endl;
+            
+            pedirEntrada();       
+            wait(EntradaLista);   
+            
+            ticketCliente[ID - 1] = numeroTicket;
+            cout << "Cliente " << ID << " recibe ticket #" << ticketCliente[ID - 1] << endl;
+            signal(ClienteEntrada);
+
+            if (hayPalomitas == 0)
+            {
+                aviso(2);
+                cout << "Cliente " << ID << " ingresa al cine sin palomitas" << endl;
+            }
+            else
+            {
+                wait(TurnoPalomitas);
+                ticketSolicitado = ticketCliente[ID - 1];
+                cout << "Cliente " << ID << " solicita palomitas para ticket # " << ticketSolicitado << endl;
+                
+                pedirPalomitas();       
+                wait(PalomitasListas);  
+                
+                cout << "Cliente " << ID << " recibe sus palomitas y ingresa al cine" << endl;
+                signal(TurnoPalomitas);
+            }
+        }
+        terminar();
+    }
+}
+
+void dispensadorEntradas(int id)
+{
+    int t;
+    int esMiTurno;
+
+    wait(Mutex);
+    hayEntradas++;
+    NE++;
+    signal(Mutex);
+
+    esperarClientes();
+
+    if (registrados == 0)
+        cout << "Dispensador de entradas " << id << ": no hay clientes, se apaga" << endl;
+    else
+    {
+        while (fin == 0)
+        {
+            /* El dispensador 1 espera la solicitud y luego pasa el turno */
+            /* Los demas esperan a que el turno les llegue */
+            
+            wait(Mutex);
+            esMiTurno = (proximoE == id);
+            signal(Mutex);
+            
+            if (esMiTurno) {
+                wait(SolicitudE);
+                
+                if (fin == 0) {
+                    wait(Mutex);
+                    numeroTicket++;
+                    t = numeroTicket;
+                    proximoE++; /* Pasa el turno al siguiente */
+                    if (proximoE > NE) proximoE = 1;
+                    signal(Mutex);
+
+                    cout << "Dispensador de entradas " << id << " entrega ticket # " << t << endl;
+                    signal(EntradaLista); 
+                }
+            } else {
+                /* No es mi turno, espero un poquito */
+                espera(20);
+            }
+        }
+    }
+    
+    wait(Mutex);
+    hayEntradas--;
+    signal(Mutex);
+}
+
+void dispensadorPalomitas(int id)
+{
+    int esMiTurno;
+
+    wait(Mutex);
+    hayPalomitas++;
+    NP++;
+    signal(Mutex);
+
+    esperarClientes();
+
+    if (registrados == 0)
+        cout << "Dispensador de palomitas " << id << ": no hay clientes, se apaga" << endl;
+    else
+    {
+        while (fin == 0)
+        {
+            wait(Mutex);
+            esMiTurno = (proximoP == id);
+            signal(Mutex);
+            
+            if (esMiTurno) {
+                wait(SolicitudP); 
+                
+                if (fin == 0) {
+                    wait(Mutex);
+                    proximoP++; /* Pasa el turno al siguiente */
+                    if (proximoP > NP) proximoP = 1;
+                    signal(Mutex);
+                    
+                    cout << "Dispensador de palomitas " << id 
+                         << " prepara las palomitas ticket # " 
+                         << ticketSolicitado << endl;
+                    signal(PalomitasListas); 
+                }
+            } else {
+                espera(20);
+            }
+        }
+    }
+    
+    wait(Mutex);
+    hayPalomitas--;
+    signal(Mutex);
+}
+
+void main()
+{
+    cobegin
+    {
+        cliente(1);
+        cliente(2);
+        cliente(3);
+	cliente(4);
+	cliente(5);
+
+
+        dispensadorEntradas(1);
+        /*dispensadorEntradas(2);*/
+        /*dispensadorEntradas(3);*/
+
+        dispensadorPalomitas(1);
+        /*dispensadorPalomitas(2);*/
+        /* dispensadorPalomitas(3); */
+    }
+}

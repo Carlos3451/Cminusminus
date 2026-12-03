@@ -1,0 +1,649 @@
+
+
+const
+   int RED   = 1; int BLACK   = 2; int BLUE  = 3; int YELLOW = 4;
+   int GREEN = 5; int MAGENTA = 6; int WHITE = 7;
+   int CIRCLE = 1; int LINE = 2; int RECTANGLE = 3; int TRIANGLE = 4;
+
+const
+   int PANT = 13;
+   int CUERPO = 100; int CABEZA = 120; int PIERNA1 = 140; int PIERNA2 = 160;
+   int TICKET = 180; int CUBO = 200;   int MAIZ = 220;
+   int BUTACA1 = 240; int BUTACA2 = 260;
+   int CONT_E = 280; int CONT_P = 300;
+   int CAB_E = 320; int CAB_P = 420;
+   int J_LED = 3; int J_PED = 4; int J_LIS = 5; int J_OBJ = 6;
+   int J_NOC = 7; int J_NOB = 8; int J_LR = 10; int J_LG = 11;
+
+
+/* cada cliente pide un dispensador libre a traves de una "ventanilla" (Fila) */
+semaphore FilaE = 1;
+semaphore SolicitudEntrada = 0;
+semaphore AceptadoE = 0;
+
+semaphore FilaP = 1;
+semaphore SolicitudPalomitas = 0;
+semaphore AceptadoP = 0;
+
+semaphore Consola = 1;            /* una sola linea de consola a la vez */
+semaphore Mutex = 1;               /* protege los contadores de control */
+
+/* un semaforo por cliente (indice = numero de cliente) */
+semaphore Sale[11];                /* turno de salida de cada cliente */
+semaphore ListoE[11];
+semaphore RetiroE[11];
+semaphore ListoP[11];
+semaphore RetiroP[11];
+
+/* ---------- datos ---------- */
+int numeroTicket = 0;
+int numeroPalomitas = 0;
+int ticketCliente[11];
+int cabE[11];
+int cabP[11];
+int pedE = 0;
+int pedP = 0;
+
+/* ---------- variables de control ---------- */
+int nE = 0;                        /* dispensadores de entradas en marcha */
+int nP = 0;                        /* dispensadores de palomitas en marcha */
+int registrados = 0;
+int terminados = 0;
+int fin = 0;
+int hayEntradas = 0;
+int hayPalomitas = 0;
+int avisoE = 0;
+int avisoP = 0;
+int GRACIA = 30;
+int totE = 0;                      /* cabinas de entradas dibujadas (con o sin servicio) */
+int totP = 0;
+int hayPortero = 0;
+int yaSoltado = 0;
+int registro[11];
+int salio[11];                 /* tope de la demora aleatoria de llegada */
+
+/* posicion actual de cada cliente (solo para la animacion) */
+int px[11];
+int py[11];
+
+
+/* ================= ESCENARIO FIJO ================= */
+void escenario()
+{
+    /* paredes del cine, umbral de la entrada y pantalla de la sala */
+    create(40, RECTANGLE, BLACK, 10, 8, 580, 6);
+    create(41, RECTANGLE, BLACK, 10, 436, 580, 6);
+    create(42, RECTANGLE, BLACK, 480, 8, 6, 24);
+    create(43, RECTANGLE, BLACK, 480, 410, 6, 32);
+    create(44, RECTANGLE, BLACK, 590, 8, 6, 434);
+    create(45, RECTANGLE, YELLOW, 44, 14, 4, 422);
+    create(46, RECTANGLE, BLACK, 570, 30, 16, 380);
+    create(PANT, RECTANGLE, BLUE, 573, 34, 10, 372);
+}
+
+/* cabina comun (entradas o palomitas): cuerpo, ventana, luces y semaforo */
+void cabina(int b, int x0, int y, int cc, int cn)
+{
+    create(b + 1, RECTANGLE, cc, x0, y + 12, 60, 62);
+    create(b + 2, RECTANGLE, WHITE, x0 + 12, y + 18, 36, 16);
+    create(b + J_LED, CIRCLE, BLACK, x0 + 22, y + 40, 16, 0);
+    create(b + J_PED, CIRCLE, BLACK, x0 + 2, y + 14, 8, 0);
+    create(b + J_LIS, CIRCLE, BLACK, x0 + 50, y + 14, 8, 0);
+    create(b + J_NOC, CIRCLE, cn, x0 + 14, y + 38, 32, 0);
+    create(b + J_NOB, RECTANGLE, WHITE, x0 + 22, y + 52, 16, 5);
+    create(b + 9, RECTANGLE, BLACK, x0 - 60, y + 14, 24, 44);
+    create(b + J_LR, CIRCLE, BLACK, x0 - 56, y + 17, 16, 0);
+    create(b + J_LG, CIRCLE, GREEN, x0 - 56, y + 37, 16, 0);
+    makevisible(b + J_NOC, 0);
+    makevisible(b + J_NOB, 0);
+}
+
+/* dibuja el dispensador de entradas numero k (1 a 4) */
+void cabinaE(int k)
+{
+    int b, y;
+
+    b = CAB_E + 20 * k;
+    y = 26 + 98 * (k - 1);
+    create(b, RECTANGLE, RED, 200, y, 80, 12);
+    cabina(b, 210, y, BLUE, RED);
+    create(b + J_OBJ, RECTANGLE, YELLOW, 222, y + 58, 36, 4);
+    makevisible(b + J_OBJ, 0);
+}
+
+/* dibuja el dispensador de palomitas numero k (1 a 4) */
+void cabinaP(int k)
+{
+    int b, y;
+
+    b = CAB_P + 20 * k;
+    y = 26 + 98 * (k - 1);
+    create(b, TRIANGLE, YELLOW, 445, y - 8, 70, 20);
+    cabina(b, 415, y, RED, BLACK);
+    create(b + 12, CIRCLE, YELLOW, 431, y + 22, 8, 0);
+    create(b + 13, CIRCLE, YELLOW, 445, y + 24, 8, 0);
+    create(b + J_OBJ, CIRCLE, YELLOW, 440, y + 20, 10, 0);
+    makevisible(b + J_OBJ, 0);
+}
+
+/* crea las figuras de un cliente (en la calle) y su butaca en la sala */
+void crearCliente(int c)
+{
+    int col, y;
+
+    y = 34 + 38 * (c - 1);
+    col = 1 + ((c + 1) % 5);
+
+    px[c] = 15;
+    py[c] = y;
+    create(BUTACA1 + c, RECTANGLE, BLACK, 518, y - 6, 44, 34);
+    create(BUTACA2 + c, RECTANGLE, WHITE, 520, y - 4, 40, 30);
+    create(CUERPO + c, RECTANGLE, col, 15, y, 18, 24);
+    create(CABEZA + c, CIRCLE, col, 16, y - 16, 16, 0);
+    //create(PIERNA1 + c, CIRCLE, BLACK, 17, y + 24, 5, 9);
+    //create(PIERNA2 + c, CIRCLE, BLACK, 26, y + 24, 5, 9);
+    create(TICKET + c, RECTANGLE, WHITE, 19, y + 8, 10, 7);
+    makevisible(TICKET + c, 0);
+    create(CUBO + c, RECTANGLE, RED, 34, y + 10, 10, 12);
+    makevisible(CUBO + c, 0);
+    create(MAIZ + c, CIRCLE, YELLOW, 34, y + 2, 10, 0);
+    makevisible(MAIZ + c, 0);
+}
+
+/* el cliente c camina (animado) hasta la posicion x,y */
+void mover(int c, int x, int y)
+{
+    int i, dx, dy, a;
+
+    dx = (x - px[c]) / 5;
+    dy = (y - py[c]) / 5;
+    for (i = 1; i <= 5; i++)
+    {
+        moveby(CUERPO + c, dx, dy);
+        moveby(CABEZA + c, dx, dy);
+        moveby(TICKET + c, dx, dy);
+        moveby(CUBO + c, dx, dy);
+        moveby(MAIZ + c, dx, dy);
+        a = 3;
+        if ((i % 2) == 0)
+            a = -3;
+        moveby(PIERNA1 + c, dx, dy + a);
+        moveby(PIERNA2 + c, dx, dy - a);
+    }
+    px[c] = x;
+    py[c] = y;
+    moveto(CUERPO + c, x, y);
+    moveto(CABEZA + c, x + 1, y - 16);
+    moveto(PIERNA1 + c, x + 2, y + 24);
+    moveto(PIERNA2 + c, x + 11, y + 24);
+    moveto(TICKET + c, x + 4, y + 8);
+    moveto(CUBO + c, x + 19, y + 10);
+    moveto(MAIZ + c, x + 19, y + 2);
+}
+
+/* semaforo de transito de un dispensador: rojo = 1 ocupado, rojo = 0 libre */
+void luz(int b, int rojo)
+{
+    if (rojo == 1)
+    {
+        changecolor(b + J_LR, RED);
+        changecolor(b + J_LG, BLACK);
+    }
+    else
+    {
+        changecolor(b + J_LR, BLACK);
+        changecolor(b + J_LG, GREEN);
+    }
+}
+
+
+/* espera activa corta: da tiempo a que los demas procesos arranquen */
+void espera(int n)
+{
+    int k;
+
+    k = 0;
+    while (k < n)
+        k++;
+}
+
+void esperarInicio()
+{
+    int k;
+
+    k = 0;
+    while (((hayEntradas == 0) || (hayPalomitas == 0) || (registrados == 0)) && (k < GRACIA))
+        k++;
+}
+
+void sinServicio(int b)
+{
+    makevisible(b + J_NOC, 1);
+    makevisible(b + J_NOB, 1);
+    changecolor(b + J_LED, RED);
+}
+
+void aviso(int cual)
+{
+    wait(Mutex);
+
+    if ((cual == 1) && (avisoE == 0))
+    {
+        avisoE = 1;
+        if (totE == 0)
+        {
+            cabinaE(1);
+            sinServicio(CAB_E + 20);
+        }
+        wait(Consola);
+        cout << "*** ALERTA: el dispensador de ENTRADAS no esta funcionando ***" << endl;
+        signal(Consola);
+    }
+    if ((cual == 2) && (avisoP == 0))
+    {
+        avisoP = 1;
+        if (totP == 0)
+        {
+            cabinaP(1);
+            sinServicio(CAB_P + 20);
+        }
+        wait(Consola);
+        cout << "*** ALERTA: el dispensador de PALOMITAS no esta funcionando ***" << endl;
+        signal(Consola);
+    }
+
+    signal(Mutex);
+}
+
+/* el cliente avisa que se va; el ultimo apaga TODOS los dispensadores */
+void terminar()
+{
+    int ultimo, i;
+
+    ultimo = 0;
+
+    espera(GRACIA);
+
+    wait(Mutex);
+    terminados++;
+    if (terminados == registrados)
+    {
+        fin = 1;
+        ultimo = 1;
+    }
+    signal(Mutex);
+
+    if (ultimo == 1)
+    {
+        wait(Consola);
+        cout << "Boleteria cerrada: ya no hay mas clientes" << endl;
+        signal(Consola);
+        for (i = 1; i <= nE; i++)
+            signal(SolicitudEntrada);
+        for (i = 1; i <= nP; i++)
+            signal(SolicitudPalomitas);
+    }
+}
+
+
+/* reparte los turnos de salida de los clientes en orden aleatorio */
+void soltar()
+{
+    int r, sueltos, seguir;
+
+    espera(GRACIA);
+
+    seguir = 1;
+    sueltos = 0;
+    while (seguir == 1)
+    {
+        wait(Mutex);
+        if (sueltos >= registrados)
+        {
+            yaSoltado = 1;
+            seguir = 0;
+        }
+        signal(Mutex);
+        if (seguir == 1)
+        {
+            r = 1 + random(10);
+            if ((registro[r] == 1) && (salio[r] == 0))
+            {
+                salio[r] = 1;
+                sueltos++;
+                signal(Sale[r]);
+                espera(300);
+            }
+        }
+    }
+}
+
+
+/* ===================== PROCESOS ===================== */
+
+void cliente(int ID)
+{
+    int y, k, espero, soyPortero;
+
+    if ((ID < 1) || (ID > 10))
+    {
+        wait(Consola);
+        cout << "Cliente " << ID << ": numero invalido (1 a 10)" << endl;
+        signal(Consola);
+    }
+    else
+    {
+        soyPortero = 0;
+        espero = 1;
+        wait(Mutex);
+        registrados++;
+        if (yaSoltado == 1)
+            espero = 0;
+        else
+            registro[ID] = 1;
+        if (hayPortero == 0)
+        {
+            hayPortero = 1;
+            soyPortero = 1;
+        }
+        signal(Mutex);
+
+        y = 34 + 38 * (ID - 1);
+        crearCliente(ID);
+
+        if (soyPortero == 1)
+            soltar();
+        if (espero == 1)
+            wait(Sale[ID]);
+
+        mover(ID, 90, y);                         /* camina a la fila */
+
+        esperarInicio();
+
+        if (hayEntradas == 0)
+        {
+            aviso(1);
+            if (hayPalomitas == 0)
+                aviso(2);
+            wait(Consola);
+            cout << "Cliente " << ID << " se retira: no puede comprar entrada" << endl;
+            signal(Consola);
+            mover(ID, 15, y);                     /* vuelve a la calle */
+        }
+        else
+        {
+            /* pide un dispensador de entradas libre */
+            wait(FilaE);
+            pedE = ID;
+            signal(SolicitudEntrada);
+            wait(AceptadoE);
+            k = cabE[ID];
+            signal(FilaE);
+
+            mover(ID, 180, 56 + 98 * (k - 1));    /* pasa a su ventanilla */
+            wait(Consola);
+            cout << "Cliente " << ID << " llega a boleteria " << k << " y solicita entrada" << endl;
+            signal(Consola);
+
+            wait(ListoE[ID]);
+
+            makevisible(TICKET + ID, 1);          /* ya tiene su ticket */
+            wait(Consola);
+            cout << "Cliente " << ID << " recibe ticket #" << ticketCliente[ID] << endl;
+            signal(Consola);
+            signal(RetiroE[ID]);
+
+            if (hayPalomitas == 0)
+            {
+                aviso(2);
+                wait(Consola);
+                cout << "Cliente " << ID << " ingresa al cine sin palomitas" << endl;
+                signal(Consola);
+            }
+            else
+            {
+                mover(ID, 300, y);
+
+                /* pide un dispensador de palomitas libre */
+                wait(FilaP);
+                pedP = ID;
+                signal(SolicitudPalomitas);
+                wait(AceptadoP);
+                k = cabP[ID];
+                signal(FilaP);
+
+                mover(ID, 385, 56 + 98 * (k - 1));  /* pasa a su maquina */
+                wait(Consola);
+                cout << "Cliente " << ID << " solicita palomitas para ticket # ";
+                cout << ticketCliente[ID] << endl;
+                signal(Consola);
+
+                wait(ListoP[ID]);
+
+                makevisible(CUBO + ID, 1);        /* ya tiene sus palomitas */
+                makevisible(MAIZ + ID, 1);
+                wait(Consola);
+                cout << "Cliente " << ID << " recibe sus palomitas  y ingresa al cine" << endl;
+                signal(Consola);
+                signal(RetiroP[ID]);
+            }
+
+            mover(ID, 531, y);                    /* entra a la sala */
+            changecolor(PANT, YELLOW);            /* se proyecta la pelicula */
+        }
+
+        terminar();
+    }
+}
+
+
+void dispensadorEntradas(int activo)
+{
+    int j, k, b, c, t, y;
+
+    k = 0;
+    wait(Mutex);
+    if (totE < 4)
+    {
+        totE++;
+        k = totE;
+        if (activo == 1)
+        {
+            nE++;
+            hayEntradas = 1;
+        }
+    }
+    signal(Mutex);
+
+    if (k == 0)
+    {
+        wait(Consola);
+        cout << "Dispensador de entradas de mas: maximo 4 cabinas" << endl;
+        signal(Consola);
+    }
+    else
+    {
+        b = CAB_E + 20 * k;
+        y = 26 + 98 * (k - 1);
+        cabinaE(k);
+        if (activo != 1)
+        {
+            sinServicio(b);
+            wait(Consola);
+            cout << "Dispensador de entradas " << k << ": FUERA DE SERVICIO" << endl;
+            signal(Consola);
+        }
+
+        esperarInicio();
+
+        if ((registrados == 0) && (activo == 1))
+        {
+            wait(Consola);
+            cout << "Dispensador de entradas " << k << ": no hay clientes, se apaga" << endl;
+            signal(Consola);
+        }
+        else
+        {
+            while ((fin == 0) && (activo == 1))
+            {
+                wait(SolicitudEntrada);
+
+                if (fin == 0)
+                {
+                    c = pedE;
+                    cabE[c] = k;
+                    luz(b, 1);                    /* ventanilla ocupada */
+                    changecolor(b + J_PED, YELLOW);   /* pedido pendiente */
+                    signal(AceptadoE);
+
+                    changecolor(b + J_PED, BLACK);    /* atiende el pedido */
+                    changecolor(b + J_LED, YELLOW);   /* despierta e imprime */
+
+                    wait(Mutex);
+                    numeroTicket++;
+                    t = numeroTicket;
+                    signal(Mutex);
+                    ticketCliente[c] = t;
+
+                    wait(Consola);
+                    cout << "Dispensador de entradas " << k;
+                    cout << " entrega ticket # " << t << " al cliente " << c << endl;
+                    signal(Consola);
+
+                    makevisible(b + J_OBJ, 1);    /* sale el papel del ticket */
+                    for (j = 1; j <= 6; j++)
+                        moveby(b + J_OBJ, -5, 0);
+                    makevisible(b + J_OBJ, 0);
+                    moveto(b + J_OBJ, 222, y + 58);
+                    create(CONT_E + t, RECTANGLE, GREEN, 150 + 14 * t, 424, 10, 10);
+                    changecolor(b + J_LED, BLACK);    /* vuelve a dormir */
+
+                    changecolor(b + J_LIS, GREEN);    /* ticket listo */
+                    signal(ListoE[c]);
+
+                    wait(RetiroE[c]);
+                    changecolor(b + J_LIS, BLACK);
+                    luz(b, 0);                    /* ventanilla libre */
+                }
+            }
+        }
+    }
+}
+
+
+void dispensadorPalomitas(int activo)
+{
+    int j, k, b, c, t;
+
+    k = 0;
+    wait(Mutex);
+    if (totP < 4)
+    {
+        totP++;
+        k = totP;
+        if (activo == 1)
+        {
+            nP++;
+            hayPalomitas = 1;
+        }
+    }
+    signal(Mutex);
+
+    if (k == 0)
+    {
+        wait(Consola);
+        cout << "Dispensador de palomitas de mas: maximo 4 cabinas" << endl;
+        signal(Consola);
+    }
+    else
+    {
+        b = CAB_P + 20 * k;
+        cabinaP(k);
+        if (activo != 1)
+        {
+            sinServicio(b);
+            wait(Consola);
+            cout << "Dispensador de palomitas " << k << ": FUERA DE SERVICIO" << endl;
+            signal(Consola);
+        }
+
+        esperarInicio();
+
+        if ((registrados == 0) && (activo == 1))
+        {
+            wait(Consola);
+            cout << "Dispensador de palomitas " << k << ": no hay clientes, se apaga" << endl;
+            signal(Consola);
+        }
+        else
+        {
+            while ((fin == 0) && (activo == 1))
+            {
+                wait(SolicitudPalomitas);
+
+                if (fin == 0)
+                {
+                    c = pedP;
+                    cabP[c] = k;
+                    luz(b, 1);                    /* maquina ocupada */
+                    changecolor(b + J_PED, YELLOW);   /* pedido pendiente */
+                    signal(AceptadoP);
+
+                    changecolor(b + J_PED, BLACK);    /* atiende el pedido */
+                    changecolor(b + J_LED, YELLOW);   /* despierta y prepara */
+
+                    wait(Mutex);
+                    numeroPalomitas++;
+                    t = numeroPalomitas;
+                    signal(Mutex);
+
+                    wait(Consola);
+                    cout << "Dispensador de palomitas " << k;
+                    cout << " prepara las palomitas ticket # " << ticketCliente[c] << endl;
+                    signal(Consola);
+
+                    makevisible(b + J_OBJ, 1);    /* palomitas saltando */
+                    for (j = 1; j <= 4; j++)
+                    {
+                        moveby(b + J_OBJ, 0, -12);
+                        changecolor(b + J_LED, RED);
+                        moveby(b + J_OBJ, 0, 12);
+                        changecolor(b + J_LED, YELLOW);
+                    }
+                    makevisible(b + J_OBJ, 0);
+                    create(CONT_P + t, RECTANGLE, GREEN, 340 + 14 * t, 424, 10, 10);
+                    changecolor(b + J_LED, BLACK);    /* vuelve a dormir */
+
+                    changecolor(b + J_LIS, GREEN);    /* palomitas listas */
+                    signal(ListoP[c]);
+
+                    wait(RetiroP[c]);
+                    changecolor(b + J_LIS, BLACK);
+                    luz(b, 0);                    /* maquina libre */
+                }
+            }
+        }
+    }
+}
+
+
+void main()
+{
+    escenario();
+
+    /* dispensador...(1) = funcionando      dispensador...(0) = fuera de servicio */
+    cobegin
+    {
+        cliente(1);
+        cliente(2);
+        cliente(3);
+        cliente(4);
+        cliente(5);
+
+        
+        dispensadorEntradas(1);
+
+        dispensadorPalomitas(1);
+        
+    }
+}
